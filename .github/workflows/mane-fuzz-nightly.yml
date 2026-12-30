@@ -1,0 +1,30 @@
+name: MANE Fuzz — Nightly Autonomous QA Users
+
+on:
+  schedule:
+    - cron: "0 7 * * *"   # Run every morning at 07:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  nightly-agent-qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unleash Evolutionary AI Users & File Deduplicated Bugs
+        uses: ./
+        with:
+          config: examples/mane-fuzz.yaml
+          provider: openai
+          model: gpt-4o-mini
+          max-evals: "36"
+          max-spend: "1.00"
+          submit-issues: "true"
+          post-pr-comment: "false"
+          fail-on-new: "false"
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

@@ -1,0 +1,183 @@
+name: "MANE Fuzz — Evolutionary AI Agent QA"
+description: "Unleash evolutionary AI users powered by behavioral diversity (MAP-Elites) to uncover multi-turn edge cases and post a 2D Failure Map diff on pull requests."
+branding:
+  icon: "grid"
+  color: "purple"
+
+inputs:
+  config:
+    description: "Path to mane-fuzz.yaml configuration file"
+    required: true
+  provider:
+    description: "LLM provider for evolutionary user simulation & mutation (openai, gemini, anthropic, openai-compat, mock)"
+    required: false
+    default: "openai"
+  model:
+    description: "Model ID for user simulator and mutator"
+    required: false
+    default: "gpt-4o-mini"
+  max-evals:
+    description: "Maximum episodes per CI run"
+    required: false
+    default: "24"
+  max-spend:
+    description: "Hard USD spend cap per CI run"
+    required: false
+    default: "1.00"
+  concurrency:
+    description: "Concurrent episodes"
+    required: false
+    default: "2"
+  baseline-archive:
+    description: "Optional path to baseline archive.json from main branch for PR diffing"
+    required: false
+    default: ""
+  fail-on-new:
+    description: "Fail the CI check if new deterministic bugs are discovered (true/false)"
+    required: false
+    default: "true"
+  post-pr-comment:
+    description: "Post Markdown summary comment on pull requests (true/false)"
+    required: false
+    default: "true"
+  submit-issues:
+    description: "Automatically open deduplicated GitHub Issues for confirmed bugs (true/false)"
+    required: false
+    default: "false"
+  python-version:
+    description: "Python version to install"
+    required: false
+    default: "3.12"
+  install-extras:
+    description: "Optional comma-separated extras to install (e.g. langgraph)"
+    required: false
+    default: ""
+
+outputs:
+  archive-path:
+    description: "Path to generated archive.json"
+    value: ${{ steps.run-fuzz.outputs.archive_path }}
+  html-map-path:
+    description: "Path to generated standalone interactive failure_map.html"
+    value: ${{ steps.run-fuzz.outputs.html_map_path }}
+  diff-markdown-path:
+    description: "Path to generated Markdown summary for PR comments"
+    value: ${{ steps.diff.outputs.comment_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install MANE Fuzz
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        if [ -n "${{ inputs.install-extras }}" ]; then
+          pip install "${{ github.action_path }}[${{ inputs.install-extras }}]"
+        else
+          pip install "${{ github.action_path }}"
+        fi
+
+    - name: Run MANE Fuzz
+      id: run-fuzz
+      shell: bash
+      run: |
+        mane-fuzz run "${{ inputs.config }}" \
+          --provider "${{ inputs.provider }}" \
+          --model "${{ inputs.model }}" \
+          --max-evals "${{ inputs.max-evals }}" \
+          --max-spend "${{ inputs.max-spend }}" \
+          --concurrency "${{ inputs.concurrency }}"
+        echo "archive_path=.mane-fuzz/latest_archive.json" >> "$GITHUB_OUTPUT"
+        echo "html_map_path=.mane-fuzz/latest_report.html" >> "$GITHUB_OUTPUT"
+
+    - name: Compute Failure Map Diff & PR Summary
+      id: diff
+      shell: bash
+      run: |
+        COMMENT_FILE=".mane-fuzz/pr_comment.md"
+        EXIT_CODE=0
+        if [ -n "${{ inputs.baseline-archive }}" ] && [ -f "${{ inputs.baseline-archive }}" ]; then
+          FAIL_FLAG=""
+          if [ "${{ inputs.fail-on-new }}" = "true" ]; then
+            FAIL_FLAG="--fail-on-new"
+          fi
+          set +e
+          mane-fuzz diff "${{ inputs.baseline-archive }}" ".mane-fuzz/latest_archive.json" \
+            --format markdown $FAIL_FLAG > "$COMMENT_FILE"
+          EXIT_CODE=$?
+          set -e
+        else
+          python - << 'PYEOF' > "$COMMENT_FILE"
+        import json
+        from pathlib import Path
+        from mane_fuzz.models import RunSummary
+
+        s = RunSummary.model_validate(json.loads(Path(".mane-fuzz/latest_archive.json").read_text()))
+        print(f"### MANE Fuzz Report (`{s.run_id}`)")
+        print()
+        print(f"**Deterministic bugs:** {s.num_deterministic_failures} | "
+              f"**Flaky:** {s.num_flaky_failures} | "
+              f"**Near-misses:** {s.num_near_misses} | "
+              f"**Coverage:** {s.coverage * 100:.1f}% | "
+              f"**Cost:** ${s.total_cost_usd:.4f}")
+        failing = [c for c in s.cells if c.status in ("deterministic_failure", "flaky_failure")]
+        if failing:
+            print()
+            print("| Behavioral Niche | Stability | Broken Invariants | Turns | Summary |")
+            print("| :--- | :--- | :--- | :---: | :--- |")
+            for c in sorted(failing, key=lambda x: x.fitness, reverse=True):
+                invs = ", ".join(f"`{i}`" for i in c.violated_invariants)
+                turns = c.elite_trace.total_turns if c.elite_trace else 0
+                rat = (c.elite_genome.rationale if c.elite_genome else "").replace("|", "\\|")
+                print(f"| `{c.y_label} x {c.x_label}` | {c.stability_label or c.status} | {invs} | {turns} | {rat} |")
+        PYEOF
+          if [ "${{ inputs.fail-on-new }}" = "true" ]; then
+            DET_COUNT=$(python -c "import json; print(json.load(open('.mane-fuzz/latest_archive.json'))['num_deterministic_failures'])")
+            if [ "$DET_COUNT" -gt 0 ]; then
+              EXIT_CODE=1
+            fi
+          fi
+        fi
+        echo "comment_path=$COMMENT_FILE" >> "$GITHUB_OUTPUT"
+        echo "gate_exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+
+    - name: Upload Interactive Report, Bug Report & Archive
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: mane-fuzz-report
+        path: |
+          .mane-fuzz/BUG_REPORT.md
+          .mane-fuzz/latest_report.html
+          .mane-fuzz/latest_archive.json
+
+    - name: File Deduplicated GitHub Issues
+      if: ${{ inputs.submit-issues == 'true' }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        mane-fuzz issues ".mane-fuzz/latest_archive.json" \
+          --repo "${{ github.repository }}" \
+          --submit
+
+    - name: Post PR Comment
+      if: ${{ inputs.post-pr-comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh pr comment "${{ github.event.pull_request.number }}" --body-file "${{ steps.diff.outputs.comment_path }}"
+
+    - name: Enforce Bug Gate
+      shell: bash
+      run: |
+        if [ "${{ steps.diff.outputs.gate_exit_code }}" != "0" ]; then
+          echo "MANE Fuzz discovered new deterministic agent bugs. See failure_map.html artifact."
+          exit 1
+        fi

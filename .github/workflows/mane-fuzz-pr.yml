@@ -1,0 +1,29 @@
+name: MANE Fuzz — PR Agent Reliability Gate
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  mane-fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Evolutionary AI Users (MANE Fuzz)
+        uses: ./
+        with:
+          config: examples/mane-fuzz.yaml
+          provider: mock
+          max-evals: "30"
+          max-spend: "0.75"
+          fail-on-new: "false"
+          post-pr-comment: "true"
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

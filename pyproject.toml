@@ -1,0 +1,68 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mane-fuzz"
+version = "1.0.0"
+description = "Autonomous evolutionary AI users powered by Novelty Search (NSLC) that explore your agent, uncover unpredictable multi-turn bugs, and file reproducible GitHub Issues before your users do"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+keywords = [
+    "ai-agents",
+    "novelty-search",
+    "nslc",
+    "open-endedness",
+    "evolutionary-algorithms",
+    "agent-testing",
+    "github-issues",
+    "langgraph",
+    "openai-agents",
+    "mcp",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy>=1.26",
+    "pydantic>=2.6",
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+    "jsonschema>=4.21",
+]
+
+[project.optional-dependencies]
+mane = [
+    "mane>=0.1.0",
+]
+langgraph = [
+    "langgraph>=0.2",
+    "langchain-openai>=0.2",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+]
+
+[project.urls]
+Homepage = "https://mane-fuzz.vercel.app"
+Repository = "https://github.com/UrsaMajorrr/mane-fuzz"
+Issues = "https://github.com/UrsaMajorrr/mane-fuzz/issues"
+
+[project.scripts]
+mane-fuzz = "mane_fuzz.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mane_fuzz"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

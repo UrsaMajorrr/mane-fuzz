@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mane-fuzz/
+.mane-fuzz-*/
+benchmarks/upstream/
+dist/
+build/
+*.egg-info/
+.vercel/
+.env
+.env.*
+.DS_Store
+*.db
